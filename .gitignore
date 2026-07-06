@@ -6,6 +6,9 @@ drugbank.xml.zip
 drugbank_ddi.csv
 drugbank_ddi_severity.csv
 
+# ── Documentation generator (local helper, not part of the pipeline) ─────────
+build_documentation_pdf.py
+
 # ── DDInter data (downloadable from ddinter.scbdd.com/download/) ──────────────
 ddinter_data/
 

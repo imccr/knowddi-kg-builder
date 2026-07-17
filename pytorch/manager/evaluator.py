@@ -7,6 +7,7 @@ from torch.utils.data import DataLoader
 import torch
 import torch.nn as nn
 from sklearn.metrics import roc_auc_score, average_precision_score,accuracy_score
+from sklearn.preprocessing import label_binarize
 from tqdm import tqdm
 from utils.graph_utils import collate_dgl, move_batch_to_device_dgl
 GLOBAL_SEED=1
@@ -47,6 +48,7 @@ class Evaluator_multiclass():
         self.eval_times += 1
         scores = []
         labels = []
+        probs = []                       # softmax probabilities, needed for ROC/PR-AUC
         self.current_epoch += 1
         dataloader = DataLoader(self.data, batch_size=self.params.batch_size, shuffle=False, num_workers=self.num_workers, collate_fn=self.collate_fn,worker_init_fn=init_fn)
 
@@ -56,16 +58,40 @@ class Evaluator_multiclass():
                 data, r_labels, polarity= self.move_batch_to_device(batch, self.params.device,multi_type=1)
                 score = self.graph_classifier(data)
 
-
                 label_ids = r_labels.to('cpu').numpy()
                 labels += label_ids.flatten().tolist()
-                scores += torch.argmax(score, dim=1).cpu().flatten().tolist() 
+                scores += torch.argmax(score, dim=1).cpu().flatten().tolist()
+                probs.append(torch.softmax(score, dim=1).cpu().numpy())
+
+        probs = np.concatenate(probs, axis=0) if probs else np.zeros((0, 0))
+        num_classes = probs.shape[1]
 
         auc = metrics.f1_score(labels, scores, average='macro')
         auc_pr = metrics.f1_score(labels, scores, average='micro')
         f1 = metrics.f1_score(labels, scores, average=None)
         kappa = metrics.cohen_kappa_score(labels, scores)
-        return {'auc': auc, 'auc_pr': auc_pr, 'k':kappa}, {'f1': f1}
+        acc = accuracy_score(labels, scores)
+
+        # multi-class ROC-AUC / PR-AUC via one-vs-rest, macro-averaged.
+        # Wrapped in try/except because a class absent from this split makes it undefined.
+        all_labels = list(range(num_classes))
+        y_true_bin = label_binarize(labels, classes=all_labels)
+        try:
+            roc_auc = roc_auc_score(y_true_bin, probs, average='macro', multi_class='ovr')
+        except Exception:
+            roc_auc = float('nan')
+        try:
+            pr_auc = average_precision_score(y_true_bin, probs, average='macro')
+        except Exception:
+            pr_auc = float('nan')
+
+        # stash raw predictions so the trainer can dump them for confusion-matrix / ROC-curve plots
+        self.last_labels = np.array(labels)
+        self.last_scores = np.array(scores)
+        self.last_probs = probs
+
+        return {'auc': auc, 'auc_pr': auc_pr, 'k': kappa, 'acc': acc,
+                'roc_auc': roc_auc, 'pr_auc': pr_auc}, {'f1': f1}
 
 class Evaluator_multilabel():
     """

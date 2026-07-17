@@ -60,3 +60,13 @@ Major Project Draft Proposal (1).pdf
 MediSafe_Severity_Engine_Plan.pdf
 KG_Builder_Documentation.pdf
 MediSafe_Dataset_Expansion_Guide.pdf
+# Local documentation / report PDFs (not tracked)
+docs/
+
+# Local build/data artifacts (not tracked)
+convert_md_to_pdf.py
+knowddi_kaggle_upload.zip
+nepal_drugs_complete_398.json
+nepal_drugs_extracted.json.backup
+nepal_drugs_mapped.json
+nlem_398_visualization.html

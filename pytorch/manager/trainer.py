@@ -1,5 +1,6 @@
 import torch
 import os
+import csv
 import numpy as np
 import time
 import logging
@@ -43,9 +44,15 @@ class Trainer(object):
         if params.dataset == 'drugbank':
             self.criterion = nn.CrossEntropyLoss()
         elif params.dataset == 'BioSNAP':
-            self.criterion = nn.BCELoss(reduce=False) 
+            self.criterion = nn.BCELoss(reduce=False)
         self.move_batch_to_device = move_batch_to_device_dgl
         self.reset_training_state()
+
+        # --- metric history for the progress-report graphs ---
+        self.history = []                       # one row per epoch
+        self.latest_val_result = {}             # most recent validation metrics
+        self.metrics_csv = os.path.join(self.params.exp_dir, 'metrics.csv')
+        self.pred_npz = os.path.join(self.params.exp_dir, 'predictions.npz')
         
 
     def train_batch(self):
@@ -111,6 +118,7 @@ class Trainer(object):
                 test_result, save_test_data = self.test_evaluator.eval()
                 logging.info('Test Performance:' + str(test_result) + 'in ' + str(time.time() - tic)+'s')
 
+                self.latest_val_result = result       # remember for the per-epoch CSV row
 
                 if result['auc'] >= self.best_metric:
                     self.save_classifier()
@@ -118,6 +126,12 @@ class Trainer(object):
                     self.best_metric = result['auc']
                     self.test_best_metric = test_result['auc']
                     self.not_improved_count = 1
+                    # dump the best model's test predictions for confusion-matrix / ROC / per-class F1
+                    if self.params.dataset != 'BioSNAP':
+                        np.savez(self.pred_npz,
+                                 labels=self.test_evaluator.last_labels,
+                                 scores=self.test_evaluator.last_scores,
+                                 probs=self.test_evaluator.last_probs)
                     if self.params.dataset != 'BioSNAP':
                         logging.info('Test Performance Per Class:' + str(save_test_data) + 'in ' + str(time.time() - tic)+'s')
                     else:
@@ -150,6 +164,27 @@ class Trainer(object):
         self.last_metric = 0
         self.not_improved_count = 1
 
+    def _record_epoch(self, epoch, loss, train_macro_f1, train_micro_f1):
+        """Append one row of metrics to self.history and rewrite metrics.csv."""
+        v = self.latest_val_result
+        row = {
+            'epoch': epoch,
+            'train_loss': loss,
+            'train_macro_f1': train_macro_f1,
+            'train_micro_f1': train_micro_f1,
+            'val_macro_f1': v.get('auc', float('nan')),
+            'val_micro_f1': v.get('auc_pr', float('nan')),
+            'val_accuracy': v.get('acc', float('nan')),
+            'val_kappa': v.get('k', float('nan')),
+            'val_roc_auc': v.get('roc_auc', float('nan')),
+            'val_pr_auc': v.get('pr_auc', float('nan')),
+        }
+        self.history.append(row)
+        with open(self.metrics_csv, 'w', newline='') as f:
+            writer = csv.DictWriter(f, fieldnames=list(row.keys()))
+            writer.writeheader()
+            writer.writerows(self.history)
+
     def train(self):
         self.reset_training_state()
         for epoch in range(1, self.params.num_epochs + 1):
@@ -157,6 +192,7 @@ class Trainer(object):
             loss, auc, auc_pr,f1 = self.train_batch()
             time_elapsed = time.time() - time_start
             logging.info(f'Epoch {epoch} with loss: {loss}, training auc: {auc}, training auc_pr: {auc_pr}, best validation AUC: {self.best_metric} in {time_elapsed}')
+            self._record_epoch(epoch, loss, auc, auc_pr)
             # if self.early_stop==1 and epoch>=25:
             #     logging.info(f"Validation performance didn\'t improve for {self.params.early_stop_epoch} epochs. Training stops.")
             #     break

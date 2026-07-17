@@ -48,14 +48,18 @@ def process_files_ddi(files, BKG_file,keeptrainone = False):
     kg_triple = np.array(kg_triple)
     id2entity = {v: k for k, v in entity2id.items()}
     id2relation = {v: k for k, v in relation2id.items()}
+    # Entities use an identity id->index mapping, so the adjacency matrices must be
+    # sized by the largest id + 1 (not the entity count). The two differ whenever the
+    # id space has gaps — e.g. appended drugs starting above the original max id.
+    n_ent = int(max(entity2id.keys())) + 1
     # Construct the list of adjacency matrix each corresponding to each relation. Note that this is constructed from the train data and BKG data.
     adj_list = []
     for i in range(rel):
         idx = np.argwhere(triplets['train'][:, 2] == i)
-        adj_list.append(csc_matrix((np.ones(len(idx), dtype=np.uint8), (triplets['train'][:, 0][idx].squeeze(1), triplets['train'][:, 1][idx].squeeze(1))), shape=(len(entity2id), len(entity2id))))
+        adj_list.append(csc_matrix((np.ones(len(idx), dtype=np.uint8), (triplets['train'][:, 0][idx].squeeze(1), triplets['train'][:, 1][idx].squeeze(1))), shape=(n_ent, n_ent)))
     for i in range(rel, len(relation2id)):
         idx = np.argwhere(kg_triple[:, 2] == i-rel)
-        adj_list.append(csc_matrix((np.ones(len(idx), dtype=np.uint8), (kg_triple[:, 0][idx].squeeze(1), kg_triple[:, 1][idx].squeeze(1))), shape=(len(entity2id), len(entity2id))))
+        adj_list.append(csc_matrix((np.ones(len(idx), dtype=np.uint8), (kg_triple[:, 0][idx].squeeze(1), kg_triple[:, 1][idx].squeeze(1))), shape=(n_ent, n_ent)))
     return adj_list, triplets, entity2id, relation2id, id2entity, id2relation, rel
 
 def process_files_decagon(files, triple_file, keeptrainone = False):

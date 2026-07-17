@@ -48,7 +48,10 @@ class SubgraphDataset(Dataset):
                 ssp_graph += ssp_graph_t
 
             #add self loops
-            ssp_graph.append(ssp.identity(len(id2entity)))
+            # size the self-loop matrix by max id + 1 to match the relation adjacency
+            # matrices (identity id->index mapping means the id space may have gaps).
+            n_ent = int(max(id2entity.keys())) + 1
+            ssp_graph.append(ssp.identity(n_ent))
 
             # the effective number of relations after adding symmetric adjacency matrices and/or self connections
             self.aug_num_rels = len(ssp_graph)

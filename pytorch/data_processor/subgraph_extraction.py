@@ -47,7 +47,7 @@ def links2subgraphs(adj_list, files_data, params, max_label_value=None):
         links_length += len(split['triplets']) * 2
     map_size = links_length * BYTES_PER_DATUM
 
-    env = lmdb.open(params.db_path, map_size=map_size, max_dbs=6)
+    env = lmdb.open(params.db_path, map_size=int(map_size), max_dbs=6)
 
     def extraction_helper(adj_list, links, g_labels, split_env):
         with env.begin(write=True, db=split_env) as txn:

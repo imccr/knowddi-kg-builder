@@ -68,16 +68,28 @@ def main():
     p.enclosing_subgraph = args.enclosing_subgraph
     p.main_dir = here
 
-    p.file_paths = {
-        'train': f'../data/{p.dataset}/{args.train_file}.txt',
-        'valid': f'../data/{p.dataset}/{args.valid_file}.txt',
-        'test':  f'../data/{p.dataset}/{args.test_file}.txt',
-    }
-    p.db_path = os.path.join(here, f'../data/{p.dataset}/digraph_hop_{p.hop}_{p.BKG_file_name}')
+    # Find the data folder in either layout: ./data/<dataset> (standalone
+    # extractor repo) or ../data/<dataset> (inside the full repo's pytorch/).
+    data_dir = None
+    for candidate in (os.path.join(here, 'data', p.dataset),
+                      os.path.join(here, '..', 'data', p.dataset)):
+        if os.path.isdir(candidate):
+            data_dir = os.path.normpath(candidate)
+            break
+    if data_dir is None:
+        sys.exit(f"Could not find a 'data/{p.dataset}' folder next to or above {here}")
 
-    for name, path in p.file_paths.items():
+    p.file_paths = {
+        'train': os.path.join(data_dir, f'{args.train_file}.txt'),
+        'valid': os.path.join(data_dir, f'{args.valid_file}.txt'),
+        'test':  os.path.join(data_dir, f'{args.test_file}.txt'),
+    }
+    p.BKG_path = os.path.join(data_dir, f'{p.BKG_file_name}.txt')
+    p.db_path = os.path.join(data_dir, f'digraph_hop_{p.hop}_{p.BKG_file_name}')
+
+    for name, path in list(p.file_paths.items()) + [('BKG', p.BKG_path)]:
         if not os.path.exists(path):
-            sys.exit(f"Missing {name} file: {path}  (run this from the pytorch/ directory)")
+            sys.exit(f"Missing {name} file: {path}")
 
     print("=" * 62)
     print("  Subgraph extraction (CPU only — no torch/dgl needed)")

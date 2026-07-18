@@ -10,7 +10,10 @@ from utils.graph_utils import incidence_matrix, remove_nodes, serialize, _bfs_re
 def generate_subgraph_datasets(params):
     splits=['train', 'valid', 'test']
         
-    BKG_file = '../data/{}/{}.txt'.format(params.dataset,params.BKG_file_name)
+    # BKG_path lets a caller supply an absolute path (so the code is not tied to
+    # living in pytorch/); falls back to the original relative layout.
+    BKG_file = getattr(params, 'BKG_path', None) or \
+        '../data/{}/{}.txt'.format(params.dataset, params.BKG_file_name)
     print(BKG_file)
     if params.dataset == 'drugbank':
         adj_list, triplets, entity2id, relation2id, id2entity, id2relation, rel = process_files_ddi(params.file_paths, BKG_file)

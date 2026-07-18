@@ -1,10 +1,12 @@
 import numpy as np
 import scipy.sparse as ssp
-import torch
 import networkx as nx
-import dgl
 import pickle
 import random
+
+# torch and dgl are imported lazily inside the functions that need them, so that
+# subgraph extraction (pure numpy/scipy graph walking) can run without them
+# installed — e.g. on a CPU-only preprocessing machine.
 
 def serialize(data):
     data_tuple = tuple(data.values())
@@ -43,6 +45,8 @@ def ssp_multigraph_to_dgl(graph):
     """
     Converting ssp multigraph (i.e. list of adjs) to dgl multigraph.
     """
+    import torch
+    import dgl
     g_nx = nx.MultiDiGraph()
     g_nx.add_nodes_from(list(range(graph[0].shape[0])))
     # Add edges
@@ -61,6 +65,7 @@ def ssp_multigraph_to_dgl(graph):
 
 
 def collate_dgl(samples):
+    import dgl
     # The input `samples` is a list of pairs
     graphs, r_labels, g_labels = map(list, zip(*samples))
     
@@ -70,6 +75,7 @@ def collate_dgl(samples):
 
 
 def move_batch_to_device_dgl(batch, device,multi_type=0):
+    import torch
     g_dgl_pos, r_labels_pos, targets_pos = batch
 
     targets_pos = torch.LongTensor(targets_pos).to(device=device)
@@ -128,6 +134,7 @@ def _bfs_relational(adj, roots, max_nodes_per_hop=None):
         current_lvl = set.union(next_lvl)
 
 def get_neighbors(dgl_graphs, nodes):
+    import torch
     src,dst,eid = dgl_graphs.out_edges(nodes, form='all')
     sampled_edges = torch.cat([src.unsqueeze(1),dst.unsqueeze(1),eid.unsqueeze(1)],dim=1).to(device=nodes.device)
     new_nodes, new_index = torch.unique(sampled_edges[:,1], dim=0, sorted=True, return_inverse=True)

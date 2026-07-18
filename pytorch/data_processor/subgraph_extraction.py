@@ -45,7 +45,11 @@ def links2subgraphs(adj_list, files_data, params, max_label_value=None):
     links_length = 0
     for split_name, split in files_data.items():
         links_length += len(split['triplets']) * 2
-    map_size = links_length * BYTES_PER_DATUM
+    # BYTES_PER_DATUM is estimated from only 100 sampled subgraphs, so the true
+    # total can exceed it and abort a long run with MDB_MAP_FULL. map_size is a
+    # virtual (sparse) reservation on Linux — oversizing costs no real disk, so
+    # take a healthy multiplier and a floor.
+    map_size = max(int(links_length * BYTES_PER_DATUM * 3), 8 * 1024 ** 3)
 
     env = lmdb.open(params.db_path, map_size=int(map_size), max_dbs=6)
 

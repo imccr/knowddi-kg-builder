@@ -22,11 +22,24 @@ def get_kge_embeddings(dataset, kge_model):
     return node_features, kge_entity2id
 
 
+# py-lmdb >= 1.x refuses to open the same environment twice in one process, and
+# train.py builds three SubgraphDatasets (train/valid/test) over the same path.
+# Share one read-only environment per path instead.
+_ENV_CACHE = {}
+
+
+def _open_env(db_path):
+    key = os.path.realpath(db_path)
+    if key not in _ENV_CACHE:
+        _ENV_CACHE[key] = lmdb.open(db_path, readonly=True, max_dbs=3, lock=False)
+    return _ENV_CACHE[key]
+
+
 class SubgraphDataset(Dataset):
     """Extracted, labeled, subgraph dataset -- DGL Only"""
 
     def __init__(self, db_path, db_name, raw_data_paths= None, add_traspose_rels=None,  use_pre_embeddings=False, dataset='', kge_model='',ssp_graph = None, id2entity= None, id2relation= None, rel= None,  global_graph = None, dig_layer=4,BKG_file_name=''):
-        self.main_env = lmdb.open(db_path, readonly=True, max_dbs=3, lock=False)
+        self.main_env = _open_env(db_path)
         self.db = self.main_env.open_db(db_name.encode())
         self.db_path = db_path
         self.db_name = db_name

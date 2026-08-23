@@ -70,3 +70,19 @@ nepal_drugs_complete_398.json
 nepal_drugs_extracted.json.backup
 nepal_drugs_mapped.json
 nlem_398_visualization.html
+
+
+
+# ── Claude Code project context (local only) ─────────────────────────────────
+CLAUDE.md
+
+# ── Subgraph cache (109 MB LMDB, exceeds GitHub's 100 MB limit) ──────────────
+# Rebuild with: python pytorch/extract_only.py --hop 2 --max_nodes_per_hop 50
+data/drugbank/digraph_hop_*/
+subgraph_cache/
+
+# ── Large regenerable result artifacts ──────────────────────────────────────
+# predictions.npz / predictions/ are the raw test outputs (~27 MB of binary).
+# The figures in results/graphs/ are derived from them and ARE tracked.
+results/predictions.npz
+results/predictions/

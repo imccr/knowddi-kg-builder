@@ -54,7 +54,7 @@ class Evaluator_multiclass():
 
         self.graph_classifier.eval()
         with torch.no_grad():
-            for b_idx, batch in tqdm(enumerate(dataloader)):
+            for b_idx, batch in tqdm(enumerate(dataloader), disable=True):
                 data, r_labels, polarity= self.move_batch_to_device(batch, self.params.device,multi_type=1)
                 score = self.graph_classifier(data)
 
@@ -112,7 +112,7 @@ class Evaluator_multilabel():
         
         self.graph_classifier.eval()
         with torch.no_grad():
-            for batch in tqdm(dataloader):
+            for batch in tqdm(dataloader, disable=True):
                 data, r_labels, polarity = self.move_batch_to_device(batch, self.params.device,multi_type=2)
                 score_pos = self.graph_classifier(data)
 

@@ -1,0 +1,653 @@
+\chapter{METHODOLOGY}
+
+This chapter explains the complete system architecture, working principle, algorithms used and tools required for the MediSafe Nepal drug-drug interaction prediction and polypharmacy screening system. The prediction backbone is the knowledge-subgraph-enhanced graph neural network proposed by Wang et al.\ \cite{wang2024knowddi}, which we implement and adapt for the Nepali clinical context; our own contributions are the integration of Nepal's essential medicines into this model, the severity and recommendation engine, the polypharmacy screening pipeline and the web application.
+
+\vspace{18pt}
+\section{System Block Diagram}
+
+The system consists of two main phases: an offline training phase and an online prediction phase. In the offline phase, a knowledge-subgraph-enhanced graph neural network is trained on a large benchmark dataset of known drug interactions combined with a biomedical knowledge graph, and a separate severity-prediction model is trained on a severity-annotated interaction dataset. In the online phase, a user enters drug names into the web application, the trained interaction model predicts the interaction type for every drug pair, and the severity model attaches a clinical severity level and recommendation to each predicted interaction.
+
+\vspace{18pt}
+\Cref{fig:system_block} shows the overall system block diagram.
+
+\vspace{12pt}
+\begin{figure}[H]
+    \centering
+    % INSERT IMAGE: system_block_diagram.png
+    % This should show: DDI Dataset + Hetionet KG -> Combined Network -> Model Training -> Trained Model
+    % DDInter v1 + ChemBERTa/TxGNN embeddings -> Severity Model Training -> Trained Severity Model
+    % Then: User Input -> Nepal Drug Mapping -> Trained Model -> Prediction -> Severity Model -> Severity + Recommendation -> Web Display
+    \includegraphics[width=\linewidth]{src/images/system_block_diagram.png}
+    \caption{System Block Diagram of MediSafe Nepal}
+    \label{fig:system_block}
+\end{figure}
+
+\vspace{18pt}
+\newpage
+The system block diagram consists of the following major blocks:
+
+\vspace{12pt}
+\textbf{Block 1: Data Sources.} Four data sources feed into the system. The DrugBank benchmark dataset, expanded with the Nepal essential medicines, provides the drug-drug interaction graph. The Hetionet biomedical knowledge graph provides biological context with 33,765 nodes connecting drugs, genes, proteins, diseases and pathways. The DDInter v1 dataset provides 1,972 drugs with pairwise interaction records labelled by clinical severity (Major, Moderate, Minor) and is used exclusively to train the severity-prediction model described in Stage~6. The National List of Essential Medicines (NLEM) Nepal 2021 contains 398 essential molecules. Of these, 74 are excluded as agents without relevant drug--drug interaction potential (medical gases, intravenous solutions, diagnostic agents and similar), leaving 324 DDI-relevant essential molecules that are carried forward for mapping.
+
+\vspace{12pt}
+\textbf{Block 2: Nepal Drug Integration.} The 324 DDI-relevant NLEM molecules are mapped to DrugBank identifiers and then to the internal node numbers used by the dataset. Of these 324 molecules, 320 (98.8\%) are successfully integrated into the knowledge graph: 196 are matched by exact name, 90 are recovered by multi-tier filters (synonym, case-insensitive, partial-name and component matching), and 34 genuinely new drugs are appended to the graph as new nodes together with their interaction and biological edges. Only 4 molecules remain unmapped, as they are absent from DrugBank 5.0. After this integration the combined graph contains 1,744 drugs and 135,187 drug-drug interaction edges across 86 relation types. This mapping produces three files: a name-to-ID dictionary, a list of Nepal node numbers, and a filtered interaction set for the Nepal drugs.
+
+\vspace{12pt}
+\textbf{Block 3: Combined Network Construction.} Following the KnowDDI preprocessing pipeline \cite{wang2024knowddi}, the expanded DDI graph and the Hetionet knowledge graph are merged into a single large combined network. Drug-drug edges from the validation and test sets are removed to prevent information leakage during training.
+
+\vspace{12pt}
+\textbf{Block 4: Model Training.} The knowledge-subgraph-enhanced graph neural network is trained on the combined network using the training set. The model learns to predict the interaction type for any given drug pair.
+
+\vspace{12pt}
+\textbf{Block 5: Severity and Recommendation Engine.} Each of the 86 interaction types is first assigned a baseline severity level (Major, Moderate or Minor) from standard clinical drug-interaction references, together with a plain-language recommendation message. This baseline is refined by a dedicated severity-prediction model (Stage~6) trained on the DDInter v1 dataset, which uses structural and knowledge-graph drug embeddings together with a DrugBank-derived pharmacokinetic/pharmacodynamic edge encoding to output a Major, Moderate or Minor severity label for a queried drug pair. Where DDInter coverage is unavailable for a pair, the manually curated baseline severity is used instead, so that every one of the 86 interaction types always has an associated severity and recommendation.
+
+\vspace{12pt}
+\textbf{Block 6: Web Application.} The user enters drug names, the system converts them to node numbers using the Nepal mapping, runs the trained model, retrieves severity and recommendation, and displays results ranked by danger.
+
+\vspace{18pt}
+\section{Description of Working Principle}
+
+The working principle of the system is divided into two parts: how the model learns to predict interactions (training) and how the system serves predictions to the user (inference).
+
+\vspace{18pt}
+\subsection{Training Phase: How the Model Learns}
+
+The model architecture follows the knowledge-subgraph-enhanced graph neural network proposed by Wang et al.\ \cite{wang2024knowddi}. We implement this architecture as our prediction backbone; the following five stages describe the KnowDDI method that we adopt. It consists of five stages that work together to predict drug-drug interactions accurately and interpretably. A sixth stage, described afterwards, trains the auxiliary severity-prediction model that powers Block~5.
+
+\vspace{18pt}
+\textbf{Stage 1: Combined Network Construction.}
+A Drug--Drug Interaction (DDI) graph is denoted as
+\[
+\mathcal{G}_{\mathrm{DDI}}
+=
+\left\{
+\mathcal{V}_{\mathrm{DDI}},
+\mathcal{E}_{\mathrm{DDI}},
+\mathcal{R}_{\mathrm{DDI}}
+\right\},
+\]
+where $\mathcal{V}_{\mathrm{DDI}}$ is the set of drug nodes,
+$\mathcal{E}_{\mathrm{DDI}}$ is the set of interaction edges, and
+$\mathcal{R}_{\mathrm{DDI}}$ denotes the set of DDI relation types.
+Each edge $(u,r,v)\in\mathcal{E}_{\mathrm{DDI}}$ represents an observed
+interaction between two drugs $u$ and $v$, where
+$r\in\mathcal{R}_{\mathrm{DDI}}$ specifies the interaction type
+(e.g., increased bleeding risk, decreased metabolism, or enhanced toxicity).
+\vspace{12pt}
+An external Hetionet Knowledge Graph (HKG) is incorporated to provide additional biological context and denoted as
+\[
+\mathcal{G}_{\mathrm{HKG}}
+=
+\left\{
+\mathcal{V}_{\mathrm{HKG}},
+\mathcal{E}_{\mathrm{HKG}},
+\mathcal{R}_{\mathrm{HKG}}
+\right\},
+\]
+where $\mathcal{V}_{\mathrm{HKG}}$ contains biomedical entities such as
+drugs, genes, proteins, diseases, and biological pathways,
+$\mathcal{E}_{\mathrm{HKG}}$ represents the relationships among these entities,
+and $\mathcal{R}_{\mathrm{HKG}}$ denotes the corresponding relation types.
+The knowledge graph provides rich biological information that extends beyond
+the observed drug--drug interactions.
+
+\vspace{12pt}
+Conceptually, the DDI graph and the knowledge graph are merged to form a unified combined network
+\[
+\mathcal{G}
+=
+\left\{
+\mathcal{V},
+\mathcal{E},
+\mathcal{R}
+\right\}
+=
+\left\{
+\mathcal{V}_{\mathrm{DDI}}\cup\mathcal{V}_{\mathrm{HKG}},
+\;
+\mathcal{E}_{\mathrm{DDI}}\cup\mathcal{E}_{\mathrm{HKG}},
+\;
+\mathcal{R}_{\mathrm{DDI}}\cup\mathcal{R}_{\mathrm{HKG}}
+\right\}.
+\]
+By integrating the two graphs, the model gains access to both known
+drug interactions and the underlying biological mechanisms connecting
+drugs to genes, proteins, diseases, and pathways. This enriched
+representation enables more effective learning of drug interaction
+patterns and improves DDI prediction performance.
+
+\vspace{12pt}
+In this work the combined network is built by expanding the DrugBank benchmark with the Nepal essential medicines and merging it with the Hetionet knowledge graph, following the KnowDDI preprocessing pipeline. The resulting graph contains 1,744 drugs, 135,187 drug--drug interaction edges, 33,765 nodes and 1,690,924 biological edges in total. To prevent information leakage, the drug--drug edges belonging to the validation and test splits are removed before training.
+\vspace{12pt}
+\begin{figure}[H]
+    \centering
+    % INSERT IMAGE: combined_network.png
+    % This should show: DDI Graph (drugs connected by interaction edges) + Hetionet KG (drugs, genes, proteins, diseases) -> merged Combined Network
+    \includegraphics[width=0.85\linewidth]{src/images/combined_network.png}
+    \caption{Merging DDI Graph with Hetionet Knowledge Graph into Combined Network}
+    \label{fig:combined_network}
+\end{figure}
+
+\vspace{18pt}
+\textbf{Stage 2: Generic Embedding Generation via GraphSAGE.}
+To encode the generic knowledge contained in the combined network
+$\mathcal{G}=\{\mathcal{V},\mathcal{E},\mathcal{R}\}$ and enrich the
+representation of drug nodes with biological context, a two-layer
+GraphSAGE message-passing network is applied over the entire graph.
+The objective of this stage is to learn a dense vector representation,
+referred to as the \textit{generic embedding}, for every node in the
+combined network.
+\vspace{12pt}
+Let $e_v^{(0)}$ denote the initial feature vector of node
+$v\in\mathcal{V}$. At the $l$-th GraphSAGE layer, each node aggregates
+information from its neighbouring nodes according to
+\begin{equation}
+a_v^{(l)}
+=
+\mathrm{MEAN}
+\Big(
+\{
+\mathrm{ReLU}
+(
+W_a^{(l)} e_u^{(l-1)}
+)
+:
+(u,r,v)\in\mathcal{E}
+\}
+\Big),
+\end{equation}
+where $u$ ranges over the neighbours of $v$,
+$\mathrm{MEAN}(\cdot)$ denotes element-wise mean pooling,
+$W_a^{(l)}$ is a learnable weight matrix, and
+$\mathrm{ReLU}(\cdot)$ is the Rectified Linear Unit activation function,
+defined as
+\begin{equation}
+\mathrm{ReLU}(x)=\max(0,x).
+\end{equation}
+The resulting neighbourhood summary $a_v^{(l)}$ is then concatenated
+with the node's embedding from the previous layer and transformed by a
+second learnable weight matrix:
+\begin{equation}
+e_v^{(l)}
+=
+W_c^{(l)}
+\left[
+a_v^{(l)}
+\; || \;
+e_v^{(l-1)}
+\right],
+\end{equation}
+where $W_c^{(l)}$ is a learnable parameter matrix and
+$||$ denotes vector concatenation along the feature dimension.
+
+\vspace{12pt}
+The GraphSAGE network consists of two message-passing layers
+($L=2$). After the first layer, each node embedding incorporates
+information from its immediate (1-hop) neighbours; after the second
+layer, information is propagated from 2-hop neighbours. Intuitively,
+this means each drug node captures not only which proteins it targets
+and which enzymes metabolize it, but also which other drugs share those
+same proteins and enzymes. The final generic embedding of node $v$ is
+given by
+\begin{equation}
+g_v = e_v^{(L)},
+\qquad L=2,
+\end{equation}
+where $g_v \in \mathbb{R}^{32}$ is a 32-dimensional embedding vector.
+\vspace{12pt}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth, keepaspectratio]{src/images/Gemini_Generated_Image_sf6p5hsf6p5hsf6p.png}
+    \caption{GraphSAGE Message Passing: Each Node Collects Information from Neighbours}
+    \label{fig:graphsage}
+\end{figure}
+\vspace{18pt}
+\textbf{Stage 3: Drug-Flow Subgraph Extraction.}
+
+For each drug pair whose interaction the model must predict, a small subgraph is extracted from the combined network. This isolates the local context relevant to that specific pair rather than using the entire massive network. This subgraph is not precomputed; it is generated on demand for each queried drug pair, both during training and during inference.
+
+\vspace{12pt}
+Formally, given a target drug pair $(h,t)$, the drug-flow subgraph is denoted
+\[
+\mathcal{S}_{h,t}
+=
+\left\{
+\mathcal{V}_{h,t},
+\mathcal{E}_{h,t},
+\mathcal{R}_{h,t}
+\right\},
+\]
+and is extracted in three steps. First, the $K$-hop enclosing subgraph is taken as the intersection of the $K$-hop neighbourhoods of $h$ and $t$ (with $K=2$). Second, all relational paths pointing from the head drug $h$ to the tail drug $t$ with length at most $P$ (with $P=4$) are identified, where a relational path has the form
+\[
+h \xrightarrow{\,r_1\,} v_1 \xrightarrow{\,r_2\,} v_2 \cdots \xrightarrow{\,r_P\,} t .
+\]
+A concrete example is: Drug $A \rightarrow$ targets Protein $X \rightarrow$ targeted by Drug $C \rightarrow$ resembles Drug $B$. Third, directional pruning removes all nodes and edges that do not lie on any such path.
+
+\vspace{12pt}
+The result is the drug-flow subgraph: a small directed graph containing only nodes and edges that support information flow from the head drug to the tail drug. A direct consequence is that the same drug can be represented differently depending on which other drug it is being compared with.
+
+\vspace{12pt}
+\begin{figure}[H]
+    \centering
+    % INSERT IMAGE: drug_flow_subgraph.png
+    % This should show: from a large combined network, a small subgraph is extracted containing only paths from Drug h to Drug t
+    \includegraphics[width=0.85\linewidth]{src/images/drug_flow_subgraph.png}
+    \caption{Drug-Flow Subgraph Extraction for a Target Drug Pair (h, t)}
+    \label{fig:drugflow}
+\end{figure}
+
+\vspace{18pt}
+\textbf{Stage 4: Knowledge Subgraph Generation (Core Innovation).}
+
+This is the most important part of the architecture. The drug-flow subgraph $\mathcal{S}_{h,t}$ may still contain irrelevant edges and may be missing useful connections between similar drugs. This stage fixes both problems by iteratively refining the graph structure and node embeddings simultaneously over $T=3$ iterations.
+
+\vspace{12pt}
+The node embeddings are initialised from the generic embeddings of Stage 2, i.e.\ $h_v^{(0)} = g_v$ for every $v\in\mathcal{V}_{h,t}$. Let $A_{h,t}^{(0)}$ denote the initial adjacency of the drug-flow subgraph. At each iteration $\tau$, two steps alternate.
+
+\vspace{12pt}
+\textit{Step A: Estimate Connection Strengths.} For every pair of nodes $(u,v)$ in the subgraph and every relation $r$, a connection strength score is computed by taking the element-wise absolute difference of their embeddings (a measure of dissimilarity), concatenating a learnable relation embedding $h_r$, and passing the result through a multi-layer perceptron (MLP):
+\begin{equation}
+C_{h,t}^{(\tau)}(u,v,r)
+=
+\mathrm{MLP}
+\Big(
+\exp\!\big(-\,|\,h_u^{(\tau-1)} - h_v^{(\tau-1)}\,|\big)
+\; || \;
+h_r
+\Big),
+\end{equation}
+where $|\cdot|$ denotes the element-wise absolute value and $||$ denotes concatenation. The learned scores are blended with the original structure using a balancing parameter $\alpha$, and a threshold $\gamma$ removes weak edges:
+\begin{equation}
+A_{h,t}^{(\tau)}
+=
+\mathrm{ReLU}
+\Big(
+\delta\big(
+\alpha\, A_{h,t}^{(0)}
++
+(1-\alpha)\, C_{h,t}^{(\tau)}
+\big)
+-
+\gamma
+\Big),
+\end{equation}
+where $\delta(\cdot)$ is an edge-softmax that normalises the incoming edge weights of each node so that they sum to one. An edge whose score falls below $\gamma$ is deleted, whereas two previously disconnected nodes with highly similar embeddings are connected by a new edge of relation type ``resemble''. The parameter $\alpha$ is selected from the range $[0.3,0.7]$ and $\gamma$ from the range $[0.05,0.2]$.
+
+\vspace{12pt}
+\textit{Step B: Refine Node Embeddings.} Using the updated connection-strength tensor as edge weights, relation-aware message passing is performed on the refined subgraph. For each relation $r$, the corresponding slice of $A_{h,t}^{(\tau)}$ is multiplied with the current node-embedding matrix $H_{h,t}^{(\tau-1)}$ and a relation-specific weight matrix $W_r$, and the results are averaged across all relations:
+\begin{equation}
+Q_{h,t,r}^{(\tau)}
+=
+\mathrm{ReLU}
+\big(
+A_{h,t}^{(\tau)}(:,:,r)\,
+H_{h,t}^{(\tau-1)}\,
+W_r
+\big),
+\end{equation}
+\begin{equation}
+H_{h,t}^{(\tau)}
+=
+\mathrm{MEAN}
+\big(
+\{
+Q_{h,t,r}^{(\tau)}
+:
+r\in\mathcal{R}_{h,t}
+\}
+\big).
+\end{equation}
+
+\vspace{12pt}
+After $T=3$ iterations, irrelevant edges have been removed, useful similarity edges have been added, and the node embeddings have been transformed to be specifically predictive of the interaction between the target drug pair. The final refined subgraph is called the knowledge subgraph. The new ``resemble'' edges are the key mechanism by which the model compensates for missing interactions: when two drugs have no recorded interaction but very similar embeddings, a prediction can propagate through their similarity.
+
+\vspace{12pt}
+\begin{figure}[H]
+    \centering
+    % INSERT IMAGE: knowledge_subgraph.png
+    % This should show: drug-flow subgraph -> after refinement -> knowledge subgraph with some edges removed (crossed out) and new "resemble" edges added (dotted lines)
+    \includegraphics[width=0.85\linewidth]{src/images/knowledge_subgraph.png}
+    \caption{Knowledge Subgraph Generation: Irrelevant Edges Removed, Similarity Edges Added}
+    \label{fig:knowledge_subgraph}
+\end{figure}
+
+\vspace{18pt}
+\textbf{Stage 5: Prediction and Classification.}
+
+The final prediction is obtained from the knowledge subgraph. First, a subgraph embedding is computed as the mean of all node embeddings in the knowledge subgraph:
+\begin{equation}
+h_{\mathcal{S}}
+=
+\mathrm{MEAN}
+\big(
+\{
+h_v
+:
+v\in\mathcal{V}_{h,t}
+\}
+\big).
+\end{equation}
+This subgraph embedding is then concatenated with the head-drug embedding $h_h$ and the tail-drug embedding $h_t$, and the combined vector is passed through a linear classifier with a softmax activation over the 86 interaction types:
+\begin{equation}
+\hat{y}_{h,t}
+=
+\mathrm{softmax}
+\big(
+W_{c}\,
+[\,
+h_{\mathcal{S}}
+\; || \;
+h_h
+\; || \;
+h_t
+\,]
+\big),
+\end{equation}
+where $W_{c}$ is the classifier weight matrix. The output $\hat{y}_{h,t}$ is a probability distribution over the 86 interaction types, and the type with the highest probability is taken as the predicted interaction. The associated probability is retained as a confidence score, which is later used during inference to distinguish confidently predicted interactions from pairs that are unlikely to interact.
+
+\vspace{18pt}
+\newpage
+\textbf{Stage 6: Severity Prediction (Auxiliary DDInter-Based Model).}
+
+Stage 5 predicts \emph{which} of the 86 DrugBank interaction types applies to a drug pair, but it does not by itself indicate how clinically dangerous that interaction is. A separate, auxiliary severity-prediction model is therefore trained on the DDInter v1 dataset, augmented with structural and knowledge-graph drug embeddings and a DrugBank-derived pharmacological edge encoding, together with a similarity-based fallback mechanism for drugs outside its training scope. This model powers the Severity and Recommendation Engine (Block~5) and outputs a clinical severity label
+\begin{equation}
+\mathcal{Y} = \{\text{Major}, \text{Moderate}, \text{Minor}\}, \qquad \text{Unknown} \notin \mathcal{Y},
+\end{equation}
+where the Unknown category, drawn from \textit{Sci Transl Med} entries lacking mechanism descriptions, is excluded from scope. \Cref{tab:severity-labels} defines the three severity levels. At the time of writing, this severity model is fully designed and its dataset and features are prepared; training is the immediate next step of the project.
+
+\vspace{12pt}
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.4}
+    \caption{DDInter v1 Clinical Severity Labels}
+    \label{tab:severity-labels}
+    \begin{tabular}{|m{0.2\textwidth}|m{0.75\textwidth}|}
+        \hline
+        \textbf{Label} & \textbf{Clinical Definition} \\
+        \hline
+        Major & Life-threatening; requires medical treatment/intervention to prevent severe adverse effects. \\
+        \hline
+        Moderate & May exacerbate the patient's condition and/or require a change in therapy. \\
+        \hline
+        Minor & Limits clinical effect only; may increase frequency/severity of adverse effects but rarely needs therapy change. \\
+        \hline
+    \end{tabular}
+\end{table}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\linewidth]{src/images/severity_class.png}
+    \caption{Severity Class Distribution}
+    \label{fig:severity_class distribution}
+\end{figure}
+
+\vspace{12pt}
+\textit{Node Feature Construction.} DDInter provides no native drug-level feature vectors, so two complementary embeddings are computed per drug $d$. For example,
+ SMILES($d$)=C1CC1NC2=C3C(=NC(=N2)N)N(C=N3)[C@@H]4C[C@@H](C=C4)CO
+
+
+ \textbf{ChemBERTa} is a large-scale, self-supervised transformer model based on the RoBERTa architecture designed for chemistry and molecular property prediction. It processes chemical structures written as SMILES (Simplified Molecular Input Line Entry System) strings or SELFIES using masked language modeling.
+ A pretrained ChemBERTa encoder produces a 384-dimensional structural embedding from the drug's SMILES string,
+\begin{equation}
+s(d) = \text{ChemBERTa}\big(\text{SMILES}(d)\big) \in \mathbb{R}^{k_1}, \quad k_1 = 384,
+\end{equation}
+A TxGNN (Tensor-based Graph Neural Network) is a graph neural network model designed for drug–disease association prediction which is trained in PrimeKG knowledge graph. A pretrained TxGNN encoder produces a 512-dimensional knowledge-graph embedding from the drug's node in PrimeKG (protein targets, biological pathways, gene--disease links, phenotypic traits),
+\begin{equation}
+g(d) = \text{TxGNN}\big(\text{node}(d)\big) \in \mathbb{R}^{k_2}, \quad k_2 = 512.
+\end{equation}
+The two embeddings are concatenated to form the 896-dimensional combined node feature consumed by the severity model,
+\begin{equation}
+f(d) = \big[\, s(d) \,;\, g(d) \,\big] \in \mathbb{R}^{k_1 + k_2}, \quad k_1 + k_2 = 896.
+\end{equation}
+
+\vspace{12pt}
+\textit{Edge Feature Construction.} Each DDInter drug pair is mapped onto DrugBank's 86 official interaction types, then decomposed into a 14-dimensional pharmacokinetic/pharmacodynamic (PK/PD) vector.
+\newline The 5-dimensional PK vector,
+\begin{equation}
+\text{PK}(d_i,d_j) = [A, D, M, E, C], \quad \text{each} \in \{-1,0,+1\},
+\end{equation}
+encodes changes in Absorption, Distribution, Metabolism, Excretion and net serum Concentration, where $-1$ denotes a clinical decrease, $+1$ denotes a clinical increase, and $0$ denotes no significant change in the respective parameter.
+
+\newline The 9-dimensional PD vector,
+\begin{equation}
+\text{PD}(d_i,d_j) = [\text{TE}, \text{TOX}, \text{CV}, \text{CNS}, \text{NM}, \text{HEM}, \text{EM}, \text{RESP}, \text{GI}], \quad \text{each} \in \{-1,0,+1\},
+\end{equation}
+encodes changes in Therapeutic Efficacy, general Toxicity, and Cardiovascular, Central Nervous System, Neuromuscular, Hematologic, Electrolyte/Metabolic, Respiratory and Gastrointestinal effects. Because a given interaction type is classified as either PK or PD, the two vectors are mutually exclusive,
+\begin{equation}
+\text{PK interaction:}\ \ \text{PD}(d_i,d_j) = \mathbf{0}_9,
+\qquad
+\text{PD interaction:}\ \ \text{PK}(d_i,d_j) = \mathbf{0}_5.
+\end{equation}
+Letting $\varphi: \{1,\dots,86\} \rightarrow \mathbb{R}^{14}$ denote the mapping from DrugBank interaction-type ID to its PK/PD encoding, the full edge feature is
+\begin{equation}
+e(d_i,d_j) = \varphi\big(\text{type}(d_i,d_j)\big) = \big[\, \text{PK}(d_i,d_j) \,;\, \text{PD}(d_i,d_j) \,\big] \in \mathbb{R}^{14}.
+\end{equation}
+\vspace{12pt}
+\textit{Model Architecture.} Severity of a drug-drug interaction pair is predicted using an XGBoost classifier trained on node features, edge features, and the interaction category; for drugs outside a modality's coverage ($d \notin D$), the embedding is substituted with that of its nearest in-scope neighbor via cosine similarity, \begin{equation}
+d^* = \argmax_{d' \in D} \; \cos\big(\phi(d), \phi(d')\big) = \argmax_{d' \in D} \frac{\phi(d) \cdot \phi(d')}{\lVert \phi(d) \rVert \, \lVert \phi(d') \rVert}, \qquad \phi(d) \leftarrow \phi(d^*)\end{equation}; and the model is trained with multi-class logloss, \begin{equation}\mathcal{L} = -\frac{1}{N} \sum_{n=1}^{N} \sum_{c=1}^{C} y_{n,c} \log(\hat{y}_{n,c})\end{equation}over the three severity classes $\{\text{Major}, \text{Moderate}, \text{Minor}\}$.
+\vspace{12pt}
+\begin{figure}[H]
+    \centering
+    
+    \includegraphics[width=0.85\linewidth]{src/images/severity_arch.png}
+    \caption{Severity Prediction Model Architecture}
+    \label{fig:severity_architecture}
+\end{figure}
+
+
+\vspace{18pt}
+\subsection{KnowDDI Training Configuration }
+
+The model is trained using the configuration reported for the KnowDDI architecture \cite{wang2024knowddi}, summarised in \Cref{tab:hyperparameters}. The benchmark interactions are split into training, validation and test sets in a 7:1:2 ratio, and the drug--drug edges of the validation and test sets are hidden during training to avoid information leakage. The model is optimised with the Adam optimiser using a cross-entropy loss for multiclass interaction prediction,
+\begin{equation}
+\mathcal{L}
+=
+-\!\!\sum_{(h,r,t)\in\mathcal{E}_{\mathrm{DDI}}}
+y_{h,t}^{\top}\,
+\log\big(\hat{y}_{h,t}\big),
+\end{equation}
+where $y_{h,t}$ is the one-hot ground-truth interaction type. Training is stopped early if the validation loss does not improve for ten consecutive epochs. The auxiliary severity model of Stage~6 is trained separately on the DDInter v1 split, using the same early-stopping criterion applied to its own validation loss.
+
+\vspace{12pt}
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.4}
+    \caption{Model and Training Hyperparameters (as reported by KnowDDI \cite{wang2024knowddi})}
+    \label{tab:hyperparameters}
+    \begin{tabular}{|m{0.45\textwidth}|m{0.5\textwidth}|}
+        \hline
+        \textbf{Hyperparameter} & \textbf{Value} \\
+        \hline
+        Node embedding dimension & 32 \\
+        \hline
+        GraphSAGE layers & 2 \\
+        \hline
+        Subgraph neighbourhood / path length & 2-hop / at most 4 \\
+        \hline
+        Refinement iterations ($T$) & 3 \\
+        \hline
+        Structure-blending parameter ($\alpha$) & 0.3 -- 0.7 \\
+        \hline
+        Edge-pruning threshold ($\gamma$) & 0.05 -- 0.2 \\
+        \hline
+        Optimiser / learning rate & Adam / $5 \times 10^{-3}$ \\
+        \hline
+        Batch size & 256 \\
+        \hline
+        Maximum epochs / dropout & 50 / 0.2 \\
+        \hline
+        Train : validation : test split & 7 : 1 : 2 \\
+        \hline
+    \end{tabular}
+\end{table}
+\subsection{Severity  Training Configuration}
+As a first baseline, the severity classifcation model  is trained using only the straightforward features directly derivable from the DDInter dataset: the pharmacokinetic/pharmacodynamic (PK/PD) interaction vector and the interaction category, without incorporating TxGNN or ChemBERTa embeddings. Firstly the DDinter interaction is mapped to Drugbank 86 interaction types where each is decomposed in their respective PK/PD vectors. The dataset is split into training and test sets (no validation set is used at this stage), and the model is trained with a fixed random seed for reproducibility. Table~\ref{tab:hyperparams} lists the hyperparameters used for this baseline XGBoost model.
+ \vspace{12pt}
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.4}
+    \caption{Baseline XGBoost Hyperparameters}
+    \label{tab:hyperparams}
+    \begin{tabular}{|m{0.45\textwidth}|m{0.5\textwidth}|}
+        \hline
+        \textbf{Hyperparameter} & \textbf{Value} \\
+        \hline
+        Random state & 42 \\
+        \hline
+        Train : validation : test split & 7 : 1 : 2 \\
+        \hline
+        Number of estimators & 10000 \\
+        \hline
+        Max depth & 5 \\
+        \hline
+        Learning rate & 0.02 \\
+        \hline
+        Reg. alpha ($L_1$) & 1.5 \\
+        \hline
+        Reg. lambda ($L_2$) & 3.0 \\
+        \hline
+        Subsample & 0.8 \\
+        \hline
+        Colsample by tree & 0.8 \\
+        \hline
+        Early stopping rounds & 40 \\
+        \hline
+        Evaluation metric & mlogloss \\
+        \hline
+    \end{tabular}
+\end{table}
+
+\vspace{18pt}
+\subsection{Inference Phase: How the User Gets Results}
+
+When a user enters drug names into the web application, the following steps happen:
+
+\vspace{12pt}
+\begin{enumerate}
+    \item User types drug names (e.g., ``Warfarin'', ``Aspirin'') into the web interface.
+    \item The Nepal drug mapping file converts names to DrugBank IDs (e.g., DB00682, DB00945).
+    \item The node mapping file converts DrugBank IDs to internal node numbers.
+    \item The trained model predicts the interaction type (e.g., type 27) together with a confidence score.
+    \item If the confidence is below a set threshold, the pair is reported as ``no significant interaction detected''; otherwise the relation mapping file converts the type (e.g., type 27) to its description, such as ``Risk of bleeding can be increased.''
+    \item For a confidently predicted interaction, the Stage~6 severity model (or the manually curated baseline, where DDInter coverage is unavailable) attaches the severity level (e.g., MAJOR) and recommendation message.
+    \item Results are displayed to the user with all pairs ranked by severity, and non-interacting pairs grouped separately below them.
+\end{enumerate}
+
+\vspace{12pt}
+Because the multiclass model always assigns one of the 86 interaction types and has no ``no interaction'' class, the system applies a confidence threshold: pairs whose highest predicted probability falls below it are reported as ``no significant interaction detected'' and grouped separately below the Major, Moderate and Minor results, reducing alert fatigue. This threshold is tuned on the validation set. Separately, if a user enters a drug outside the NLEM mapping, the application flags it as not listed in Nepal's National List of Essential Medicines (NLEM 2021) but still shows the predicted interaction, since NLEM is an essential-medicines policy list rather than a list of all drugs legally available in Nepal.
+
+\vspace{18pt}
+\section{Flowcharts and Algorithms}
+
+\subsection{Overall System Flowchart}
+
+\Cref{fig:system_flowchart} shows the complete flowchart of the MediSafe Nepal system from user input to displayed result.
+
+\vspace{12pt}
+\begin{figure}[H]
+    \centering
+    % INSERT IMAGE: system_flowchart.png
+    % Flowchart showing:
+    % START -> User enters drug names -> Are all drugs in Nepal mapping?
+    % If No -> Flag as non-NLEM (still include if node exists in dataset)
+    % If Yes -> Convert names to node numbers -> Form all pairwise combinations
+    % -> For each pair: Extract drug-flow subgraph -> Generate knowledge subgraph -> Predict interaction type + confidence
+    % -> If confidence below threshold: label "no significant interaction"
+    % -> Else look up severity and recommendation -> Rank all pairs by severity -> Display results -> END
+    \centering
+    \includegraphics[height=0.85\textheight]{src/images/system_flowchart.png}
+    \caption{Overall System Flowchart}
+    \label{fig:system_flowchart}
+\end{figure}
+
+
+\section{Instrumentation Tools}
+
+\subsection{Software Tools}
+
+\Cref{tab:software} lists all software tools used in this project.
+
+\vspace{12pt}
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.4}
+    \caption{Software Tools}
+    \label{tab:software}
+    \begin{tabularx}{\textwidth}{|l|X|}
+        \hline
+        \textbf{Category} & \textbf{Tools} \\
+        \hline
+        Programming Language & Python 3.12 \\
+        \hline
+        Graph Deep Learning & PyTorch, DGL (interaction model), PyTorch Geometric (severity model) \\
+        \hline
+        Data Processing & NumPy, Pandas, NetworkX \\
+        \hline
+        Visualization & Matplotlib, Seaborn, PyVis \\
+        \hline
+        Web Interface & Streamlit (front-end prototype) \\
+        \hline
+        API Framework & FastAPI (REST endpoint for billing integration) \\
+        \hline
+        Version Control & Git, GitHub \\
+        \hline
+        Development Environment & Kaggle (GPU training), Lightning AI (CPU extraction), VS Code (development) \\
+        \hline
+        Operating System & Ubuntu Linux / Windows \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+\vspace{18pt}
+\subsection{Hardware Tools}
+
+\Cref{tab:hardware} lists the hardware used for training and deployment.
+
+\vspace{12pt}
+\begin{table}[H]
+    \centering
+    \renewcommand{\arraystretch}{1.4}
+    \caption{Hardware Tools}
+    \label{tab:hardware}
+    \begin{tabularx}{\textwidth}{|l|X|}
+        \hline
+        \textbf{Component} & \textbf{Specification} \\
+        \hline
+        GPU (Training) & NVIDIA Tesla T4 (15 GB VRAM) via Kaggle \\
+        \hline
+        CPU (Subgraph Extraction) & Multi-core CPU studio via Lightning AI \\
+        \hline
+        RAM & Minimum 8 GB system RAM; 16 GB recommended \\
+        \hline
+        Storage & At least 5 GB for dataset, model checkpoints and dependencies \\
+        \hline
+        CPU (Inference) & Any modern multi-core processor for web application \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+\vspace{18pt}
+\newpage
+\subsection{Datasets}
+\Cref{tab:datasets} summarizes all datasets used in this project.
+\vspace{12pt}
+\begin{table}[H]
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.4}
+    \caption{Datasets Used}
+    \label{tab:datasets}
+    \begin{tabularx}{\textwidth}{|l|>{\raggedright\arraybackslash}X|>{\raggedright\arraybackslash}X|}
+        \hline
+        \textbf{Dataset} & \textbf{Description} & \textbf{Size} \\
+        \hline
+        DrugBank Benchmark (Nepal-expanded) & Processed DDI graph with 86 interaction types, expanded with NLEM Nepal drugs & 1,744 drugs; 135,187 interactions \\
+        \hline
+        Hetionet & Biomedical KG with drugs, genes, proteins, diseases, pathways & 33,765 nodes; 1,690,924 edges \\
+        \hline
+        NLEM Nepal 2021 & Nepal's official essential medicines list (DDI-relevant subset integrated into the graph) & 398 molecules (324 DDI-relevant, 320 mapped, 4 unmapped) \\
+        \hline
+        DDInter v1 & Interaction pairs labelled with clinical severity, used to train the severity model & 1,972 drugs; Major, Moderate, Minor labels \\
+        \hline
+    \end{tabularx}
+\end{table}
+\vspace{18pt}

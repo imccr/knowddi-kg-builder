@@ -1,0 +1,44 @@
+\documentclass[12pt]{thapathaliece}
+
+\input{vars.tex}
+
+\setlength{\parindent}{0pt}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{positioning,shapes,arrows}
+
+\begin{document}
+
+% =====================
+% FRONTMATTER
+% =====================
+\input{src/frontmatter/_coverBase}
+\input{src/frontmatter/_coverWithSupervisors}
+
+\clearpage
+\pagenumbering{roman}
+
+% Standard frontmatter
+\input{src/frontmatter/abstract}
+\input{src/frontmatter/toc}
+
+% =====================
+% MAINMATTER
+% =====================
+\clearpage
+\pagenumbering{arabic}
+
+\input{src/chapters/objectives}
+\input{src/chapters/methodology}
+\input{src/chapters/resultsanalysis}
+\input{src/chapters/remainingwork}
+
+% =====================
+% REFERENCES
+% =====================
+\renewcommand{\bibname}{REFERENCES}
+\bibliographystyle{IEEEtran}
+\nocite{*}
+\bibliography{references}
+
+\end{document}

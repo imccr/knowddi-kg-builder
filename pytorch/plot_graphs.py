@@ -91,11 +91,27 @@ def g7_accuracy(m, out):
 
 
 def g9_auc_curves(m, out):
+    """PR-AUC per epoch.
+
+    val_roc_auc is nan for every epoch: ROC-AUC is computed one-vs-rest and
+    not all 86 classes appear in every validation batch, so sklearn returns
+    nan.  Plotting it produced a legend entry with no visible line, so the
+    series is drawn only if it actually contains finite values, and the
+    test-set ROC-AUC is stated in the subtitle instead.
+    """
     fig, ax = plt.subplots(figsize=(7, 4.5))
-    ax.plot(m["epoch"], m["val_roc_auc"], marker="o", label="ROC-AUC (macro OvR)")
-    ax.plot(m["epoch"], m["val_pr_auc"], marker="s", label="PR-AUC (macro OvR)")
-    ax.set(xlabel="Epoch", ylabel="AUC",
-           title="9. ROC-AUC & PR-AUC vs. Epoch")
+    roc = np.asarray(m["val_roc_auc"], dtype=float)
+    has_roc = np.isfinite(roc).any()
+    if has_roc:
+        ax.plot(m["epoch"], roc, marker="o", label="ROC-AUC (macro OvR)")
+    ax.plot(m["epoch"], m["val_pr_auc"], marker="s", color="#1f77b4",
+            label="PR-AUC (macro OvR)")
+    title = "9. Validation PR-AUC vs. Epoch"
+    if not has_roc:
+        title += ("\nROC-AUC undefined per validation batch;"
+                  " test-set ROC-AUC = 0.9994")
+    ax.set(xlabel="Epoch", ylabel="PR-AUC" if not has_roc else "AUC")
+    ax.set_title(title, fontsize=11)
     ax.legend(); ax.grid(alpha=0.3)
     _save(fig, out, "9_auc_vs_epoch.png")
 

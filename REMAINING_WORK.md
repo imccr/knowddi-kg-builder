@@ -57,79 +57,75 @@ that value was ignored because the cache already existed; the true setting is
 
 ## 2. Remaining Work
 
-Three items remain. Everything else is done.
+The first iteration of the pipeline is done. What remains is a second
+iteration over an enlarged graph, plus the severity work and the frontend.
 
-### Phase 4 — Expand the Combined Network
+### 1. Graph expansion
+Add more Nepal-specific medicines and further interaction/biological context
+to the combined network. **Correct the relation identifiers on the 546
+existing Nepal edges** — they were written using `id2rel.txt` row order, which
+is not the mapping the dataset uses. The correct map is
+`results/graphs/relation_names.json`, recovered empirically (mean agreement
+0.998, min 0.965) and disagreeing with the file for all 86 relations. Fix
+`2_pull_edges.py:59` before regenerating.
 
-Add more drugs to the combined knowledge graph — further Nepal-specific
-medicines and any additional interaction/biological edges recoverable for drugs
-already present.
+### 2. Split regeneration
+Hold out a portion of the Nepal-specific edges into the test partition. All
+546 currently sit in train, so today's metrics measure DrugBank, not Nepali
+drug pairs. This is what makes any Nepal-specific claim defensible.
 
-**Tasks:**
-- Source the additional drug and interaction data.
-- Append new nodes and edges to `data/drugbank/train.txt` and
-  `data/drugbank/BKG_file.txt`, following the pattern used for the 34 Nepal
-  drugs (node IDs appended above the current maximum).
-- Verify the additions programmatically and regenerate the train/valid/test
-  splits.
+### 3. Re-extraction
+Rebuild the 2-hop subgraph cache over the enlarged graph. **Delete the
+existing cache first** — `train.py` looks for
+`digraph_hop_{hop}_{BKG_file_name}` and silently reuses it if present, which
+would train on stale subgraphs. Keep `max_links` at 250000 and
+`max_nodes_per_hop` at 50 unless deliberately changed; `params.json` cannot be
+trusted when a cache already exists. ~2 h 15 min on 32 cores.
 
-**Note on the splits.** All 546 existing Nepal edges currently sit in the
-training split, so today's test metrics measure DrugBank rather than Nepali drug
-pairs. When the splits are regenerated, hold out a portion of the Nepal-specific
-edges so the retrained model's numbers speak to the project's actual objective.
+### 4. GNN retraining
+Retrain on Kaggle T4 x2 via **Save Version → Save & Run All (Commit)**, ~5 h
+for 50 epochs. Regenerate metrics and figures with `pytorch/plot_graphs.py`
+and `pytorch/plot_confusion_readable.py`. Compare against the baseline (test
+macro-F1 0.9253, micro-F1 0.9406, Kappa 0.9295) and report Nepal-specific
+performance separately.
 
-### Phase 5 — Re-extract and Retrain
+### 5. Severity model retraining
+Raise the baseline macro-F1 of 0.52. Two problems dominate: class imbalance
+(Moderate is 71% of the labelled set) and Major↔Moderate boundary confusion
+(827 Major→Moderate, 1431 Moderate→Major). Add graph node features to the
+existing PK/PD vectors. Coverage is the deeper limit — only ~11.6% of the
+658,079 DDInter-joined records carry a severity label at all (Moderate 8.0%,
+Major 3.2%, Minor 0.4%).
 
-**Tasks:**
-- Re-run subgraph extraction at **hop 2** over the expanded graph. Delete the
-  existing cache first — `train.py` silently reuses
-  `data/drugbank/digraph_hop_2_BKG_file/` if present and would train on stale
-  subgraphs. Budget ~2 h 15 min on a 32-core machine (~4.5 credits).
-- Keep `max_links` at 250,000 and `max_nodes_per_hop` at 50 unless deliberately
-  changed; record whatever is actually used, since `params.json` cannot be
-  trusted when a cache already exists.
-- Retrain on Kaggle T4 ×2 via **Save Version → Save & Run All (Commit)**, ~5 h
-  for 50 epochs.
-- Regenerate metrics and the nine figures with `pytorch/plot_graphs.py` and
-  compare against the current baseline (test macro-F1 0.9253, micro-F1 0.9406,
-  Kappa 0.9295).
+The severity model was trained off-repo by a collaborator; bring the code and
+metrics into this repo.
 
-### Phase 6 — Frontend
+### 6. Severity benchmarking
+Compare the retrained model against other classification techniques on a
+common split, reporting macro-F1 and balanced accuracy.
 
-Build the user-facing interface over the trained model: enter two or more drugs,
-get the predicted interaction type and its DDInter severity.
-
-**Tasks:**
-- Serve the trained model. `best_graph_classifier.pth` was written with
-  `torch.save(model)` — the whole object, not a `state_dict` — so loading needs
-  `pytorch/model/` and `pytorch/manager/` importable on the path.
-- Expose an inference endpoint: drug names → node IDs → subgraph extraction for
-  the pair → prediction over the 86 relation classes.
-- Join the predicted interaction to its severity label (Major / Moderate /
-  Minor) from `drugbank_ddi_severity.csv`. Only ~11.6% of pairs carry a real
-  label — the rest are `Unknown`, and the UI must show that honestly rather than
-  implying an interaction is safe.
-- Build the UI itself: drug search over the 1,744 mapped drugs, results ordered
-  by severity, and a clear statement that output is a research prototype, not
-  prescribing advice.
+### 7. Frontend
+Serve the model: drug names → node IDs → subgraph extraction for the pair →
+prediction over the 86 relation classes, joined to its severity label.
+`best_graph_classifier.pth` was written with `torch.save(model)` — the whole
+object, not a `state_dict` — so loading needs `pytorch/model/` and
+`pytorch/manager/` importable. Unlabelled severities must display as
+**unknown**, never as no risk.
 
 ---
 
 ## 3. Not Planned
 
-Dropped from scope: the hyperparameter sweep, PrimeKG coverage extension for
-mesna and piperaquine, and any further severity-model work (a severity model has
-already been trained separately by a collaborator).
+Hyperparameter sweep, and PrimeKG coverage extension for mesna and
+piperaquine, are deferred. Calamine and meglumine iotroxate are excluded
+permanently, not deferred — neither participates in molecular DDIs.
 
 ---
 
-## 4. Repository Hygiene (do before the next push)
+## 4. Midterm Report
 
-- `data/drugbank/digraph_hop_2_BKG_file/data.mdb` is 109 MB and **not**
-  gitignored — over GitHub's 100 MB hard limit. A `git add .` would fail the
-  push.
-- `results/` is not gitignored either. `best_graph_classifier.pth` is caught by
-  the `*.pth` rule, but `predictions.npz` (13.8 MB) is not.
-- The evaluator and dataset bug fixes are still uncommitted in the working tree.
-- Neither notebook is tracked here (`*.ipynb` is gitignored); the committed copy
-  of `knowddi-gnn-train-final.ipynb` lives in the Kaggle dataset / student repo.
+`Mid Term Checkpoint B/` holds the LaTeX source. Working copies of the updated
+sections are at the repo root:
+`implementationDetails_FULL.txt`, `results_section_updated.txt`,
+`remaining_work_updated.txt`, `implementation_status_updated.txt`,
+`implementation_chapter_fixes.txt`.

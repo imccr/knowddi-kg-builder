@@ -1,0 +1,121 @@
+{
+  "seed": 42,
+  "ratios": {
+    "train": 0.7,
+    "valid": 0.1,
+    "test": 0.2
+  },
+  "nepal_edges": {
+    "train": 382,
+    "valid": 55,
+    "test": 109
+  },
+  "total_edges": {
+    "train": 135023,
+    "valid": 19279,
+    "test": 38528
+  },
+  "original_edges": {
+    "train": 134641,
+    "valid": 19224,
+    "test": 38419
+  },
+  "nepal_drugs_with_ddi": 19,
+  "per_drug": {
+    "34124": {
+      "train": 31,
+      "valid": 4,
+      "test": 8
+    },
+    "34125": {
+      "train": 15,
+      "valid": 2,
+      "test": 6
+    },
+    "34126": {
+      "train": 16,
+      "valid": 2,
+      "test": 4
+    },
+    "34127": {
+      "train": 16,
+      "valid": 2,
+      "test": 5
+    },
+    "34128": {
+      "train": 10,
+      "valid": 2,
+      "test": 3
+    },
+    "34129": {
+      "train": 5,
+      "valid": 1,
+      "test": 1
+    },
+    "34130": {
+      "train": 4,
+      "valid": 0,
+      "test": 1
+    },
+    "34132": {
+      "train": 55,
+      "valid": 8,
+      "test": 15
+    },
+    "34133": {
+      "train": 37,
+      "valid": 5,
+      "test": 11
+    },
+    "34135": {
+      "train": 24,
+      "valid": 4,
+      "test": 7
+    },
+    "34137": {
+      "train": 55,
+      "valid": 8,
+      "test": 16
+    },
+    "34139": {
+      "train": 3,
+      "valid": 0,
+      "test": 1
+    },
+    "34143": {
+      "train": 2,
+      "valid": 0,
+      "test": 0
+    },
+    "34145": {
+      "train": 1,
+      "valid": 0,
+      "test": 0
+    },
+    "34147": {
+      "train": 16,
+      "valid": 2,
+      "test": 4
+    },
+    "34148": {
+      "train": 14,
+      "valid": 2,
+      "test": 4
+    },
+    "34149": {
+      "train": 42,
+      "valid": 5,
+      "test": 10
+    },
+    "34155": {
+      "train": 12,
+      "valid": 2,
+      "test": 4
+    },
+    "34157": {
+      "train": 40,
+      "valid": 6,
+      "test": 12
+    }
+  }
+}

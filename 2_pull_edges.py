@@ -56,7 +56,9 @@ def norm_desc(s: str) -> str:
 def load_templates(path: Path) -> dict[str, tuple[int, int]]:
     """
     Returns dict: norm_template → (rel_id_0indexed, subject)
-    rel_id = DDI-type-N - 1  (so 'DDI type 1' → rel_id 0)
+    rel_id = column 1 ('Interaction type', 1-86) - 1, giving the dataset's
+             0-85 labels. Column 4 ('DDI type N') is only a row counter;
+             using it mislabelled all Nepal edges (fixed in Checkpoint C).
     subject = 1, 2, or 3 (3 = symmetric)
     """
     templates: dict[str, tuple[int, int]] = {}
@@ -68,8 +70,7 @@ def load_templates(path: Path) -> dict[str, tuple[int, int]]:
                 continue
             desc_raw = row[1].strip()
             subject  = int(row[2].strip())
-            ddi_type = int(row[3].strip().split()[-1])   # "DDI type N" → N
-            rel_id   = ddi_type - 1                       # 0-indexed
+            rel_id   = int(row[0].strip()) - 1                     # 0-indexed
             templates[norm_desc(desc_raw)] = (rel_id, subject)
     return templates
 

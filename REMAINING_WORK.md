@@ -57,6 +57,11 @@ split files are synced into `../knowddi-kg-extractor/data/drugbank/`.
 ## 2. To do for Checkpoint C
 
 ### 2.1 Re-extract subgraphs (Shishir)
+
+**Status 2026-12-14: blocked.** Lightning AI shows "Not available during the
+lockdown" (no machine switch, Jupyter terminal 403). Support emailed
+2026-12-14. Plan once unblocked: 64 CPU Data prep on GCP (~1.25 h, ~4.5
+credits), run in the studio's VS Code terminal.
 On Lightning AI 32-core machine, from `knowddi-kg-extractor` (commit + push the
 new data files first):
 
@@ -84,9 +89,22 @@ Report:
 
 ### 2.3 Interface + demo (Shishir) — the Checkpoint C deliverable
 
+**Status 2026-12-08: built** in `../MediSafe-Nepal/` — React + Vite frontend,
+FastAPI backend. Working: drug search (DrugBank name, NLEM name, synonyms;
+NLEM flagged), pair checking in both directions, known-in-DrugBank tag,
+ranking, low-confidence group. Predictor verified 98% identical to
+training-time predictions on 300 test pairs. Remaining: severity model hook,
+threshold tuning, demo script. The plan below is kept for reference.
+
 **Demo goal:** user picks 2+ Nepal medicines → every pair is checked →
 each pair shows predicted interaction type, confidence and severity, ranked
 most-dangerous first.
+
+**Two trained models run one after the other:**
+GNN (`best_graph_classifier.pth`) → interaction type (1 of 86) + confidence →
+severity model (teammate's XGBoost; input = that interaction type as a PK/PD
+vector) → Minor / Moderate / Major + probability. Severity is **predicted by the
+model, not looked up**.
 
 **Pipeline per drug pair:**
 1. Drug name (NLEM name) → DrugBank ID → node ID (`MAPPED_286.json`,
@@ -95,11 +113,17 @@ most-dangerous first.
    (hop 2, `max_nodes_per_hop` 50).
 3. Run `best_graph_classifier.pth` → probabilities over the 86 relations →
    top prediction + confidence.
-4. Fill the relation's sentence from `id2rel.txt` with the two drug names.
-5. Attach severity: known DDInter label for the pair if one exists
-   (`drugbank_ddi_severity.csv`), else the teammate's severity model, else
-   **"Unknown" — never shown as "no risk"**.
-6. Label each result as *known in DrugBank* or *predicted by the model*.
+4. **Confidence threshold** (from the Checkpoint B design): the GNN has no
+   "no interaction" class, so if the top probability is below a threshold
+   (tuned on the validation set) the pair is shown as "no significant
+   interaction detected", grouped below the others — never as "safe".
+5. Fill the relation's sentence from `id2rel.txt` with the two drug names.
+6. **Severity model:** turn the predicted type into the PK/PD feature vector
+   exactly as in the teammate's training code, run the severity model →
+   Minor / Moderate / Major + probability. If features cannot be built for a
+   pair, show **"Unknown"**.
+7. Label each result as *known in DrugBank* or *predicted by the model*.
+8. Flag a drug that is not in NLEM, but still predict for it.
 
 **Build steps:**
 1. Load the model locally on CPU. It was saved with `torch.save(model)` (whole
@@ -111,16 +135,14 @@ most-dangerous first.
    wrong answers silently.
 4. Streamlit UI: multi-select of NLEM drug names, results table/cards ranked
    by severity, a medical disclaimer.
-5. Plug in severity (step 5 above) using the contract agreed with the
-   teammate (section 2.4).
+5. Plug in the severity model (step 6 above) using the hand-off agreed with
+   the teammate (section 2.4).
 6. Prepare a demo script: 2-3 rehearsed drug combinations with known
    interactions (e.g. a warfarin combination) plus one Nepal drug pair from
    the held-out test set.
 
-**Reuse:** `../MediSafe-Nepal/` (June prototype) already has a Streamlit app,
-a FastAPI API and `src/inference/predictor.py` (`DDIPredictor`). It predates
-the trained model and quotes outdated numbers (196 NLEM drugs, 91.53% F1), so
-adapt and verify it rather than trusting it.
+**Stack:** React + Vite frontend, FastAPI backend, in `../MediSafe-Nepal/`
+(the old June Streamlit prototype was removed).
 
 **Speed:** subgraph extraction is CPU-bound (~0.5-2 s per pair on a laptop).
 Fine for 3-5 drugs (3-10 pairs); show a progress indicator. If too slow,
@@ -140,9 +162,15 @@ file changes. Say so in the presentation.
 - Bring the code and metrics into this repo.
 - Coverage limit: only ~11.6% of the 658,079 DDInter-joined records carry a
   severity label (Moderate 8.0%, Major 3.2%, Minor 0.4%).
-- **Agree the hand-off contract with Shishir early:** a function or lookup
-  file `(drugbank_id_a, drugbank_id_b) → Minor / Moderate / Major / Unknown`
-  (+ probability if available), so the interface can call it.
+- **Hand-off to Shishir (agree early):**
+  - the trained model file (XGBoost, e.g. `.json` / `.pkl`) and the library
+    version it was saved with;
+  - the feature-building code: predicted interaction type (0-85, plus drug IDs
+    if graph node features are added) → feature vector, identical to training;
+  - one function the interface calls:
+    `predict_severity(rel_id, drug_a, drug_b) → (Minor/Moderate/Major, probability)`;
+  - the label order of the model's output classes.
+  Until it arrives, the interface uses a placeholder that returns "Unknown".
 
 ### 2.5 Checkpoint C report / slides
 Progress since B: bug fix (cause of the zero-F1 class), Nepal held-out

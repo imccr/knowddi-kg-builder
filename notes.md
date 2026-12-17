@@ -6,6 +6,7 @@ with the full explanation below it.
 | # | Question | Date |
 |---|---|---|
 | [Q1](#q1--what-are-135023--19279--38528-and-what-did-we-change-to-make-extraction-faster) | What are 135,023 / 19,279 / 38,528, and what did we change to make extraction faster? | 2026-12-16 |
+| [Q2](#q2--how-is-the-data-split-done-is-it-random-do-train-valid-and-test-all-contain-nlem-drugs-and-what-exactly-is-the-input-to-gnn-training) | How is the data split done, is it random, do train/valid/test all contain NLEM drugs, and what exactly is the input to GNN training? | 2026-12-17 |
 
 ---
 
@@ -322,3 +323,159 @@ Per-link cost fell from 2022 ms to 130 ms (15.6×), reducing a full extraction o
 four CPU cores from roughly 27 hours to under 3, which brought the preprocessing
 stage within the limits of free compute tiers and removed the project's
 dependence on paid cloud machines.
+
+---
+
+## Q2 — How is the data split done, is it random, do train/valid/test all contain NLEM drugs, and what exactly is the input to GNN training?
+
+*Asked 2026-12-17.*
+
+**Short answer.** The split is decided in three text files *before* extraction
+ever runs, so the subgraph cache only inherits it. It is not a blind shuffle:
+the original DrugBank edges keep the split that shipped with the dataset, and
+our 546 Nepal edges were divided 382 / 55 / 109 by a seeded, per-drug
+stratified script. Every one of train, valid and test contains NLEM edges —
+that is deliberate, and the 109 Nepal edges in the test set are the new
+headline result for Checkpoint C. Training reads four things: the subgraph
+cache, the three split files, the drug–gene file, and the model code.
+
+### Where the split actually happens
+
+This is the part that is easy to get backwards. The split is **not** made by
+the extractor, and **not** made by the trainer.
+
+```
+4_split_nepal.py          writes  data/drugbank/train.txt
+                                  data/drugbank/valid.txt
+                                  data/drugbank/test.txt
+        |
+        v
+extract_only.py           reads each file, and writes that file's subgraphs
+                          into its own section of one LMDB database:
+                                  train_subgraph
+                                  valid_subgraph
+                                  test_subgraph
+        |
+        v
+train.py                  opens the three sections as three datasets
+```
+
+So the cache is a mirror of the text files. If the text files change, the cache
+is wrong until it is rebuilt — this is exactly why the Checkpoint B cache had
+to be deleted and re-extracted (see [Q1](#q1--what-are-135023--19279--38528-and-what-did-we-change-to-make-extraction-faster)).
+
+### Is the split random?
+
+Partly, and only in a controlled way. There are two populations of edges and
+they were treated differently.
+
+#### 1. The original DrugBank edges — not touched at all
+
+| Split | Original edges |
+|---|---|
+| train | 134,641 |
+| valid | 19,224 |
+| test | 38,419 |
+
+These come from `raw_data/Drugbank/`, exactly as the KnowDDI dataset shipped
+them. We did not reshuffle them. Keeping the published split is what makes our
+overall numbers comparable to the KnowDDI paper's and to our own Checkpoint B
+run.
+
+One inherited quirk worth knowing for the report: 114 drug pairs appear in both
+the original train and test files. That is the dataset's own doing, not ours,
+and none of them are Nepal pairs.
+
+#### 2. Our 546 Nepal edges — split by `4_split_nepal.py`
+
+| Split | Nepal edges |
+|---|---|
+| train | 382 |
+| valid | 55 |
+| test | 109 |
+| **total** | **546** |
+
+The ratios are 70 / 10 / 20 with `seed = 42`, so the split is reproducible:
+running the script twice gives byte-identical files. But four rules constrain
+the randomness, and each exists to prevent a specific failure:
+
+1. **Stratified per drug.** Each Nepal drug's own edges are divided 70/10/20,
+   rather than drawing 20% from the pooled 546. Without this, a plain shuffle
+   could put all of one drug's edges in the test set and that drug would be
+   untrained.
+2. **Every Nepal drug keeps at least one training edge.** A drug the model has
+   never seen in training has an untrained embedding row, so predicting for it
+   is meaningless. This rule is what makes the interface honest: any Nepal drug
+   the user picks has been learned.
+3. **Both directions of a pair stay in the same split.** The graph stores A→B
+   and B→A as separate edges. If A→B were in train and B→A in test, the test
+   answer would literally be visible in the training data. This is leakage, and
+   this rule removes it.
+4. **A drug with only one or two edges keeps them in train.** Visible in
+   `summary.json`: node 34145 has a single edge and it is in train, node 34143
+   has two and both are in train. Testing on a drug's only edge would cost us
+   the drug entirely.
+
+The exact per-drug breakdown is recorded in `data/nepal_split/summary.json`.
+Only **19 of the 34** appended Nepal drugs have DDI edges at all; the other 15
+are in the graph but have no interactions in DrugBank.
+
+### Do train, valid and test all contain NLEM drugs?
+
+Yes, all three, and by two separate routes.
+
+**Route 1 — the 34 newly appended Nepal drugs** (node IDs 34124–34157):
+
+| Split | Nepal edges | Distinct Nepal drugs involved |
+|---|---|---|
+| train | 382 | 19 |
+| valid | 55 | 15 |
+| test | 109 | 17 |
+
+The lists are in `data/nepal_split/nepal_train.txt`, `nepal_valid.txt` and
+`nepal_test.txt`.
+
+**Route 2 — the 286 NLEM drugs that were already in DrugBank.** These were
+never added by us; they were in KnowDDI from the start, so they sit wherever
+the dataset's original split put them. They are far more widespread than the
+new 34:
+
+| Split | Edges touching an NLEM drug | Share of split | NLEM on both sides |
+|---|---|---|---|
+| train | 46,156 | 34.2% | 5,025 |
+| valid | 6,543 | 33.9% | 767 |
+| test | 13,215 | 34.3% | 1,483 |
+
+So about **a third of every split already involves a Nepal essential medicine**.
+That is a useful fact for the report: the model is not being asked to
+generalise to an unfamiliar class of drug, because NLEM drugs are ordinary,
+widely-studied medicines that DrugBank covers well. What was genuinely missing
+was the 34 Nepal-specific additions, and those are what the 109 held-out test
+edges measure.
+
+### What and where is the input to GNN training?
+
+Four things, all under `knowddi-kg-builder/`:
+
+| Input | Path | Size | What it provides |
+|---|---|---|---|
+| **Subgraph cache** | `data/drugbank/digraph_hop_2_BKG_file/` | 109 MB | the 192,830 pre-cut 2-hop subgraphs — the main input |
+| **Split files** | `data/drugbank/{train,valid,test}.txt` | 2.2 MB | the drug pairs and their correct labels (0–85) |
+| **Drug–gene edges** | `data/drugbank/BKG_file.txt` | 23 MB | builds the global graph the subgraphs are cut from |
+| **Code** | `pytorch/` | 376 KB | `train.py`, the model, the evaluator |
+
+Two points about this that are easy to miss:
+
+- **The split files are still read during training**, even though the cache
+  already holds the labels. `train.py` rebuilds the global graph from them. So
+  the cache and the text files must come from the same version of the data —
+  mixing a new cache with old text files, or the reverse, produces wrong
+  results with no error.
+- **The folder name `digraph_hop_2_BKG_file` is load-bearing.** `train.py`
+  looks for `digraph_hop_{hop}_{BKG_file_name}`, and if that exact folder is
+  missing it silently starts re-extracting from scratch rather than failing.
+  Renaming the folder therefore costs hours, not an error message.
+
+For Kaggle these are packed as `../knowddi-nepal-train-input.zip` (7.9 MB —
+code, split files, drug–gene file, Nepal lists) plus the cache as its own
+dataset, so the 110 MB cache never has to be downloaded and re-uploaded.

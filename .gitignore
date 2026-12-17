@@ -81,12 +81,17 @@ CLAUDE.md
 data/drugbank/digraph_hop_*/
 subgraph_cache/
 
-# ── Large regenerable result artifacts ──────────────────────────────────────
-# predictions.npz / predictions/ are the raw test outputs (~27 MB of binary).
-# The figures in results/graphs/ are derived from them and ARE tracked.
-results/predictions.npz
-results/predictions/
+# ── Result artifacts (not pushed) ───────────────────────────────────────────
+# Checkpoint result folders hold the 67 MB model + 14 MB predictions each.
+# Ignored entirely; pushed/shared separately.
+results_checkpointB/
+results_checkpointC/
+results/
 
 # ── Report material kept outside git ─────────────────────────────────────────
 Mid Term Checkpoint B/
 MediSafe Nepal_ A GNN-Based Approach to Drug-Drug Interaction Prediction and Polypharmacy Screening.pptx
+subgraph_cache.zip
+
+# Report figure bundle, never tracked
+report_graphs.zip

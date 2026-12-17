@@ -56,25 +56,63 @@ split files are synced into `../knowddi-kg-extractor/data/drugbank/`.
 
 ## 2. To do for Checkpoint C
 
-### 2.1 Re-extract subgraphs (Shishir)
+### 2.1 Re-extract subgraphs (Shishir) — DONE 2026-12-16
 
-**Status 2026-12-14: blocked.** Lightning AI shows "Not available during the
-lockdown" (no machine switch, Jupyter terminal 403). Support emailed
-2026-12-14. Plan once unblocked: 64 CPU Data prep on GCP (~1.25 h, ~4.5
-credits), run in the studio's VS Code terminal.
-On Lightning AI 32-core machine, from `knowddi-kg-extractor` (commit + push the
-new data files first):
+Ran on **Kaggle free CPU** (Accelerator None, Internet On, Save & Run All
+Commit), ~3 h of the 12 h limit, **zero cost**. Made possible by the
+2026-12-16 incidence-cache speedup (~15x), which removed the need for a paid
+32/64-core machine. Lightning AI stayed locked ("Not available during the
+lockdown"); support never replied. GitHub Codespaces offered only 2/4-core on
+the Free plan (Student Pack still pending).
 
-```bash
-python -u extract_only.py --hop 2 --max_nodes_per_hop 50 2>&1 | tee extract.log
-```
+Kaggle dataset `shishir67/knowddi-nepal-extract-input`, built from
+`../knowddi-nepal-extract-input.zip`. Two earlier versions failed: v1 because
+`!shell` commands do not fail a notebook (it reported "Successful" while the
+input path was wrong), v2 because Kaggle mounts datasets deeper than expected
+(`/kaggle/input/datasets/...`). The working cell locates the code with
+`glob.glob('/kaggle/input/**/extract_only.py', recursive=True)` and runs every
+step through `subprocess.run(..., check=True)`.
 
-~2 h 15 min. The log must report **135,023 / 19,279 / 38,528** subgraphs; the
-old 135,187 / 19,224 / 38,419 means it ran on old data. Output: folder
-`data/drugbank/digraph_hop_2_BKG_file/` (`data.mdb` ~110 MB + `lock.mdb`). Zip,
-download, unzip into this repo at the same path.
+**Output, verified 2026-12-17:** `data/drugbank/digraph_hop_2_BKG_file/`
+(`data.mdb` 109 MB + `lock.mdb`), from `subgraph_cache.zip` (6.9 MB,
+git-ignored).
+
+| Split | num_graphs | Expected |
+|---|---|---|
+| train | 135,023 | 135,023 OK |
+| valid | 19,279 | 19,279 OK |
+| test | 38,528 | 38,528 OK |
+
+Also checked: 300 random links per split cross-checked against
+`train/valid/test.txt` — `nodes[0]`/`nodes[1]` equal head/tail, `r_label`
+equals the relation, `g_label` is 1, `n_label` length matches — **0
+mismatches**; all **109 Nepal test edges present and correct**; mean subgraph
+size ~5 nodes.
 
 ### 2.2 Retrain the GNN (Shishir)
+
+**Status 2026-12-17: ready to run, paused by user.** Kaggle moved to Python 3.13,
+for which NO cuda DGL is installable (data.dgl.ai down since 2026-12-08 - broken
+TLS; S3 wheel files 403; conda/PyPI stop at py312). Solution that WORKS NOW
+(verified on Kaggle): build a py312 env with `micromamba` and the exact
+Checkpoint B stack (torch 2.4.0 + dgl 2.4.0.th24.cu121 from conda), run train.py
+inside it. The 3 Kaggle cells are in the 2026-12-17 chat. Key gotchas:
+- Kaggle has no `conda` on PATH -> use standalone micromamba
+  (`https://micro.mamba.pm/api/micromamba/linux-64/latest`).
+- install dgl `--no-deps`, then pip add its helpers: numpy<2 scipy<1.14 lmdb
+  networkx scikit-learn tqdm pandas **psutil requests pydantic** (psutil/requests/
+  pydantic are the ones --no-deps drops; missing psutil was the last error).
+- dgl needs torch's bundled CUDA libs: set
+  `LD_LIBRARY_PATH=<env>/lib/python3.12/site-packages/torch/lib`.
+- run train.py with the env python; run plot_graphs.py + nepal_metrics.py with
+  the BASE python (py313 has matplotlib/sklearn, no dgl needed).
+Upload: `../knowddi-nepal-train-input.zip` (now includes nepal_metrics.py,
+requirements.txt) as the dataset; attach the extraction notebook's
+subgraph_cache.zip as the cache. Experiment name `nepal_run_c`.
+Alternative once data.dgl.ai is back: on the py313 image with torch 2.5.1
+preinstalled, just `pip install dgl==2.5.0+cu121 -f
+https://data.dgl.ai/wheels/torch-2.5/cu121/repo.html` - no env needed.
+
 Kaggle, GPU T4 x2, **Save & Run All (Commit)**, ~5 h. Upload a fresh dataset
 from this repo (`data/drugbank/` with the new cache + `pytorch/`) — **not**
 `../knowddi_kaggle_upload/` or `knowddi_kaggle_upload.zip`, which hold old data.
